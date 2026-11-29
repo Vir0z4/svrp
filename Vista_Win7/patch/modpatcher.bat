@@ -5,8 +5,8 @@ CLS & TITLE Sony VAIO Recovery Patcher (.mod patcher)
 CLS
 ECHO Process 1 started...
 ECHO.
-START /B /WAIT attrib -r %1\*.mod /s
-START /B /WAIT C:\SVRP\patchmod.exe %1\%3
+attrib -r "%~1\*.mod" /s
+"C:\SVRP\patchmod.exe" "%~1\%~3"
 ECHO.
 ECHO Process 1 completed.
 ECHO.
@@ -18,7 +18,7 @@ PAUSE
 CLS
 ECHO Process 2 started...
 ECHO.
-START /B /WAIT cmd /c "C:\SVRP\wimlib-imagex\wimlib-imagex.exe extract %1\%3 1 --dest-dir=%2\%3"
+"C:\SVRP\wimlib-imagex\wimlib-imagex.exe" extract "%~1\%~3" 1 --dest-dir="%~2\%~3"
 ECHO.
 ECHO Process 2 completed.
 ECHO.

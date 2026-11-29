@@ -10,7 +10,7 @@ This problem happens because the file is in read-only, and SVRP failed to remove
 
 ### Process 1: `Read failed`
 
-This means that the directory or file was not found. **Please check that the path and file contains no spaces** (path example: "C:\patchfiles") (file example: "MOD-WinDVD.mod"), and you entered the correct "first file" (for .sny files), **with file extension** (example: "sony.sny", or "p2.sny").
+This means that the directory or file was not found. **Please check that the input folder and file name are correct** (path example: "C:\patchfiles") (file example: "MODJ-WinDVD 8.0ba.mod"), and you entered the correct "first file" (for .sny files), **with file extension** (example: "sony.sny", or "p2.sny").
 
 ### Process 2: `The file did not begin with the magic characters that identify a WIM file`
 

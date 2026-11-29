@@ -1,9 +1,9 @@
-import ctypes
-import re
 from PyQt6 import QtWidgets
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QLabel, QLineEdit, QPushButton, QFileDialog, QMessageBox
 from PyQt6.QtGui import QIcon
+
+from launcher import native_path, run_batch_elevated
 
 class SnyPatcher(QtWidgets.QDialog):
     def __init__(self, main_window):
@@ -87,22 +87,12 @@ class SnyPatcher(QtWidgets.QDialog):
         self.main_window.show()
 
     def patch(self):
-        input_path = self.input_bar.text()
-        output_path = self.output_bar.text()
-        file_name = self.file_bar.text()
+        input_path = self.input_bar.text().strip()
+        output_path = self.output_bar.text().strip()
+        file_name = self.file_bar.text().strip()
 
         if not input_path or not output_path or not file_name:
             QMessageBox.warning(self, 'Error', "You have not filled one or more of the input bars!")
-        elif has_spaces(input_path):
-            QMessageBox.warning(self, 'Error', "Your input path contains spaces!")
-        elif has_spaces(output_path):
-            QMessageBox.warning(self, 'Error', "Your output path contains spaces!")
-        elif has_spaces(file_name):
-            QMessageBox.warning(self, 'Error', "File name contains spaces!") 
         else:
-            batch_file = r"C:\SVRP\snypatcher.bat"
-            args = f'"{batch_file}" {input_path} {output_path} {file_name}'
-            ctypes.windll.shell32.ShellExecuteW(None, "runas", "cmd.exe", '/c ' + args, None, 1)
-
-def has_spaces(string):
-    return bool(re.search(r"\s", string))
+            run_batch_elevated(r"C:\SVRP\snypatcher.bat",
+                               native_path(input_path), native_path(output_path), file_name)

@@ -4,7 +4,7 @@
 First, copy all the patchable (.sny and .mod) files from your recovery partition or discs using [this guide](https://github.com/Vir0z4/svrp/wiki/How-to-find-.sny-and-.mod-files). 
 If you do not have .sny files (which are the most important), your recovery partition or discs aren't supported yet. If you don't have .mod files, but only .sny files, you can continue.
 
-**Make sure that you copied all the files to a writable folder which path contains no spaces!** (example: "C:\patchfiles")
+**Make sure that you copied all the files to a writable folder** (example: "C:\patchfiles").
 
 If you're having any issues when using SVRP, please see the [Troubleshooting](Troubleshooting.md) page.
 
@@ -31,8 +31,6 @@ Download the [latest release](https://github.com/Vir0z4/svrp/releases/latest) of
 ## Using SVRP for .mod files (applications)
 
 Please only extract .mod files after installing Windows.
-
-* Make sure that all the names of .mod files **don't contain spaces**.
 
 * Start the program. Click on `.mod`. You will then have 2 options, automatic patcher, and manual patcher. If you want to extract multiple .mod files, it is recommended to use the automatic patcher. If you want to extract one .mod file at a time, use the manual patcher.
 

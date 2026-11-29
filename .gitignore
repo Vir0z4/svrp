@@ -1,0 +1,21 @@
+# Reverse-engineering sources, build trees & Sony-derived data.
+# Kept LOCAL only — not ready to publish. (XP/ ships the patch tool itself.)
+source/
+
+# Large binaries / generated artifacts
+*.iso
+*.img
+*.log
+*.ppm
+*.png
+*.gif
+
+# agent/review holding area
+clean_up/
+
+# editor / OS temp files
+*~
+*.swp
+.*.swp
+.*.kate-swp
+.DS_Store
