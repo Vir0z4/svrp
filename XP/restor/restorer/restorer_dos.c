@@ -201,6 +201,22 @@ static void ide_insd(unsigned port, unsigned s, unsigned o, unsigned n)
 }
 
 static int dma_fail_why = 0;
+
+/* ATA software reset on the bus owning `base` (SRST via the alternate
+ * control register).  Clears any pending command/DRQ state -- after
+ * reading (or partially draining) IDENTIFY data, QEMU leaves a device
+ * that ignores every subsequent command until reset. */
+static void ide_srst(unsigned base)
+{
+    unsigned ctl = (base == 0x170u) ? 0x376u : 0x3F6u;
+    unsigned long k;
+    outb_(ctl, 0x04);
+    for (k = 0; k < 200u; k++) inb_(base + 7);
+    outb_(ctl, 0x00);
+    for (k = 0; k < 3000000UL && (inb_(base + 7) & 0x80); k++)
+        ;
+}
+
 static int ide_probe(unsigned drive)         /* 1 ok, 0 use EDD */
 {
     unsigned base = (drive & 2) ? 0x170u : 0x1F0u;
@@ -240,12 +256,25 @@ static int ide_probe(unsigned drive)         /* 1 ok, 0 use EDD */
     /* after draining 256 words QEMU clears DRQ itself (status 0x50);
        do NOT send further commands here — an unimplemented opcode
        corrupts the drive state */
-    if (w[0] & 0x8000) return 0;                              /* not ATA */
-    {
-        unsigned long max28 = ((unsigned long)w[61] << 16) | w[60];
-        if (max28 && max28 < 0x0FFFFFFFUL)
-            return 0;    /* drive wants 48-bit for our sizes: EDD handles it */
+    if (w[0] & 0x8000) { ide_srst(base); return 0; }          /* not ATA */
+    /* A floating/empty port answers IDENTIFY with all zeros: config 0 and
+     * no sector count.  A real ATA disk always reports a geometry or a
+     * sector count.  Accepting the zeros used to send SATA-VM drives into
+     * 160s of DMA timeouts against an empty bus. */
+    if (!(w[0] & 0x7FFFu) && !w[55] && !w[57] && !w[60] && !w[61]) {
+        ide_srst(base);
+        return 0;
     }
+    {
+        /* 48-bit-only drives report no 28-bit capacity (w60/61) and no
+         * CHS (w54/57); our taskfile path is 28-bit, so those go to EDD.
+         * A drive reporting a REAL 28-bit max (even a small VM disk) is
+         * fine -- per-transfer bounds in ide_xfer catch overruns.  The
+         * old test (max28 < 0x0FFFFFFF -> EDD) rejected every QEMU VM
+         * disk and cost ~30x write throughput on the IDE bus. */
+        if (!w[60] && !w[61] && !w[57]) { ide_srst(base); return 0; }
+    }
+    ide_srst(base);
     return 1;
 }
 
@@ -557,12 +586,17 @@ static int xfer1(int write, unsigned drive, unsigned long lba,
 {
     int di = (int)drive - 0x80;
     /* Raw taskfile/DMA assumes INT13 drive number == legacy IDE slot
-     * (drive&2 = bus).  False whenever the BIOS maps other controllers
-     * (AHCI/SATA/USB): poking the wrong port burns minutes in DRQ
-     * timeouts, and the anomaly-recovery SRST can reset an ATAPI CD
-     * hosting the running system.  With working EDD, always use it;
-     * without EDD, only probe ports for drives the BIOS says exist. */
-    if (di >= 0 && di < 4 && !has_lba_ext(drive) && drive_present(drive)) {
+     * (drive&2 = bus).  Guards: drive_present() (INT13 AH=15) keeps us
+     * from poking a port for an ABSENT drive number -- with an ATAPI CD
+     * really on that bus, a bogus probe success led to DMA attempts,
+     * timeout storms and SRST resets of the drive hosting the running
+     * system (rz-usb option-2 crash, 2026-12-10); ide_probe itself
+     * rejects ATAPI signatures, floating-bus zeros, and SRSTs the port
+     * after any IDENTIFY read so no pending-command state can wedge
+     * QEMU.  EDD availability is NOT a usable gate: SeaBIOS reports it
+     * for every drive, and SeaBIOS per-sector PIO on IDE is ~30x
+     * slower than this path. */
+    if (di >= 0 && di < 4 && drive_present(drive)) {
         if (ide_state[di] == -2) {
             unsigned long tp = *(volatile unsigned __far *)MK_FP(0, 0x46C);
             ide_state[di] = (signed char)ide_probe(drive);
