@@ -16,19 +16,31 @@ itself is preserved byte-for-byte, so any RESTORER.EXE (ours or Sony's)
 accepts the result.
 
 usage:
-  mkrestoremedia.py INPUT -m cd|dvd|thumb [-o OUTDIR] [--prefix NAME]
+  mkrestoremedia.py INPUT -m cd|dvd|thumb|image [-o OUTDIR] [--prefix NAME]
+                        [--input img|iso] [--span]
                         [--unlock] [--keep-parts] [--max-bytes N]
                         [--floppy PATH] [--data-only]
 
   INPUT   directory containing SONY.IMG/SONY.I01... (or any BASE.IMG set),
           or an ISO file containing them (extracted with xorriso).
+  --input img  INPUT is a directory of part files (default)
+  --input iso  INPUT is a directory of ISO images; a lone *.iso inside it
+               is used directly, several need --span
+  --span       multi-disc set: extract every ISO in INPUT and merge the
+               BASE.IMG + BASE.I0X parts across discs (first IMG wins).
+               e.g. bz570n = disc1of2 + disc2of2, each carrying part of
+               the split stream.
   -m cd    one part per ISO, each <= a 700 MB CD-R (80 min, 737,280,000 B)
   -m dvd   one part per ISO, each <= a 4.7 GB DVD-R (4,469,664,000 B)
-  -m thumb ONE ISO holding every part; parts capped at 4,000,000,000 B
-           (ISO9660 per-file limit is 4 GiB; the thumbdrive itself just
-           needs to hold one big file)
+  -m thumb ONE ISO holding every part (ISO9660 per-file limit is 4 GiB);
+           the thumbdrive itself just needs to hold one big file
+  -m image ONE raw bootable disk image (prefix.usb.img): MBR + svrpmbr
+           bootstrap, FAT boot volume + FAT32 IMG/ payload.  dd it to a
+           stick; boots from IDE/SATA/USB identically (all INT13 LBA),
+           and the payload mounts as a real DOS partition -- no CD driver
+           involved, so it works even where UDVD2 cannot see the media.
   --unlock clear the BIOS-lock flag (+0x19) on every part header
-  --keep-parts  leave the staged part files on disk (default: ISOs only)
+  --keep-parts  leave the staged part files on disk (default: media only)
   --floppy PATH  boot floppy image to embed (default: auto-locate:
                  cd/boot/FLOPPY.IMG, else extract BOOT/FLOPPY.IMG from the
                  shipped RESTORCD.ISO next to the tool)
@@ -53,6 +65,7 @@ hours in the harness but minutes on real 24-40x VAIO hardware. Verify
 media at host level (restorer_host) and treat VM CD reads as smoke tests.
 """
 import argparse
+import glob
 import os
 import shutil
 import struct
@@ -63,7 +76,8 @@ import zlib
 
 HDR = 0x200
 MEDIA = {'cd': 737_280_000, 'dvd': 4_469_664_000,
-         'thumb': 4_000_000_000}     # thumb: per-PART cap, one ISO
+         'thumb': 4_000_000_000,    # thumb/image: per-PART cap, one file
+         'image': 4_000_000_000}
 SLACK = 5_000_000                    # ISO9660 + boot stack + fs overhead
 
 def ncrc(b: bytes) -> int:
@@ -74,8 +88,9 @@ def u32(b, off):
 
 # ---------------- input ----------------
 
-def find_parts_dir(d):
-    """BASE.IMG + BASE.I01..I99 (case-insensitive); returns (base, [paths])."""
+def find_parts_dir(d, fatal=True):
+    """BASE.IMG + BASE.I01..I99 (case-insensitive); returns (base, [paths]).
+    With fatal=False returns None instead of exiting when no group exists."""
     ents = {}
     for e in os.listdir(d):
         p = os.path.join(d, e)
@@ -99,7 +114,9 @@ def find_parts_dir(d):
             # volume is the restore payload. (listdir order is arbitrary.)
             best = (total, stem, lst)
     if not best:
-        sys.exit(f'error: no BASE.IMG found in {d} (checked for SONY.IMG etc.)')
+        if fatal:
+            sys.exit(f'error: no BASE.IMG found in {d} (checked for SONY.IMG etc.)')
+        return None
     _, stem, lst = best
     lst.sort(key=lambda t: (t[0] != 'IMG', t[0]))
     ordered = [p for _, p, _ in lst]
@@ -366,6 +383,15 @@ def main():
     ap.add_argument('-o', '--outdir', default='.', help='output directory')
     ap.add_argument('--prefix', default=None,
                     help='ISO name prefix (default: image base, lowercased)')
+    ap.add_argument('--input', dest='in_kind', choices=('img', 'iso'),
+                    default='img',
+                    help='input kind when INPUT is a directory: IMG/I0X part '
+                         'files (default) or ISO image(s) to extract')
+    ap.add_argument('--span', action='store_true',
+                    help='with --input iso: INPUT is a directory holding a '
+                         'multi-disc set; extract every *.iso and merge the '
+                         'BASE.IMG/BASE.I0X parts across discs (first IMG '
+                         'wins; e.g. bz570n disc1of2 + disc2of2)')
     ap.add_argument('--unlock', action='store_true',
                     help='clear the +0x19 BIOS-lock flag on every part')
     ap.add_argument('--keep-parts', action='store_true',
@@ -375,9 +401,7 @@ def main():
     ap.add_argument('--floppy', default=None,
                     help='boot floppy image to embed (default: auto-locate)')
     ap.add_argument('--data-only', action='store_true',
-                    help='plain data ISO (no El Torito boot stack)')
-    ap.add_argument('--no-usb', action='store_true',
-                    help='thumb: skip the raw USB disk image output')
+                    help='plain data ISO: no El Torito boot stack (legacy)')
     a = ap.parse_args()
 
     floppy = None
@@ -390,12 +414,54 @@ def main():
 
     tmp = tempfile.mkdtemp(prefix='mkmm-in-')
     try:
-        if os.path.isdir(a.input):
-            srcdir = a.input
-        else:
+        if os.path.isfile(a.input):
             srcdir = os.path.join(tmp, 'iso')
             os.makedirs(srcdir)
             extract_iso(a.input, srcdir)
+        elif a.in_kind == 'img':
+            srcdir = a.input
+        else:
+            isos = sorted(glob.glob(os.path.join(a.input, '*.iso')) +
+                          glob.glob(os.path.join(a.input, '*.ISO')))
+            if not isos:
+                sys.exit('error: --input iso: no .iso files in %s' % a.input)
+            if len(isos) > 1 and not a.span:
+                sys.exit('error: %d ISOs in %s -- a multi-disc set needs '
+                         '--span (or point INPUT at a single .iso file)'
+                         % (len(isos), a.input))
+            srcdir = os.path.join(tmp, 'merged')
+            os.makedirs(srcdir)
+
+            def part_files(d):
+                out = []
+                for e in os.listdir(d):
+                    p = os.path.join(d, e)
+                    if not os.path.isfile(p) or '.' not in e.upper():
+                        continue
+                    ext = e.upper().rsplit('.', 1)[1]
+                    if ext == 'IMG' or (len(ext) == 3 and ext[0] == 'I'
+                                        and ext[1:].isdigit()):
+                        out.append(p)
+                return out
+
+            for n, iso in enumerate(isos):
+                d = os.path.join(tmp, 'iso%d' % n)
+                os.makedirs(d)
+                extract_iso(iso, d)
+                got = part_files(d)
+                if not got:
+                    print('note: no image parts in %s (skipped)' % iso)
+                    continue
+                for p in got:
+                    dst = os.path.join(srcdir, os.path.basename(p))
+                    if os.path.exists(dst):
+                        continue        # first disc's copy wins (dedupe)
+                    try:
+                        os.link(p, dst)
+                    except OSError:
+                        shutil.copyfile(p, dst)
+                print('span: %s contributed %d part file(s)'
+                      % (os.path.basename(iso), len(got)))
         base, parts = find_parts_dir(srcdir)
         print('source set: base=%s parts=%d total_payload=%d'
               % (base, len(parts),
@@ -413,20 +479,22 @@ def main():
             burn_iso([p for p, _ in outs], iso, (base + '_REC')[:32].upper(),
                      floppy)
             print('wrote %s (%d B)' % (iso, os.path.getsize(iso)))
-            if not a.no_usb and floppy:
-                mbrbin = find_mbr_code()
-                if not mbrbin:
-                    print('warning: svrpmbr.bin not found; skipping USB image '
-                          '(pass --no-usb to silence)')
-                else:
-                    usb = os.path.join(a.outdir, prefix + '.usb.img')
-                    here = os.path.dirname(os.path.abspath(__file__))
-                    total = build_usb_image([p for p, _ in outs], usb, floppy,
-                                            mbrbin,
-                                            os.path.join(here, '..', 'README.md'))
-                    print('wrote %s (%d B) -- dd to a stick >= %d GB; boots '
-                          'from IDE/SATA/USB (bus-independent LBA)'
-                          % (usb, total, (total + 999_000_000) // 1_000_000_000))
+        elif a.media == 'image':
+            mbrbin = find_mbr_code()
+            if not mbrbin:
+                sys.exit('error: --media image needs svrpmbr.bin '
+                         '(restorer/mbr/svrpmbr.bin not found)')
+            if not floppy:
+                sys.exit('error: --media image needs a boot floppy image '
+                         '(see --floppy)')
+            usb = os.path.join(a.outdir, prefix + '.usb.img')
+            here = os.path.dirname(os.path.abspath(__file__))
+            total = build_usb_image([p for p, _ in outs], usb, floppy,
+                                    mbrbin,
+                                    os.path.join(here, '..', 'README.md'))
+            print('wrote %s (%d B) -- dd to a stick >= %d GB; boots '
+                  'from IDE/SATA/USB (bus-independent LBA)'
+                  % (usb, total, (total + 999_000_000) // 1_000_000_000))
         else:
             for i, (p, n) in enumerate(outs):
                 iso = os.path.join(a.outdir, '%s_disc%02d.iso' % (prefix, i + 1))

@@ -53,7 +53,11 @@ cd/vendor/     FreeDOS 1.4 Lite binaries (kernel, command, fdisk, format, udvd2,
                shsucdx, himemx, edit) + FD14BOOT.IMG base floppy — GPL/free, see LICENSES
 cd/stage/      RESTORER.EXE (built from ../srx7/restorer via build_rm recipe)
 tools/         mkrestoremedia.py — repackage a TCJN image set (dir or ISO in)
-               into CD (700 MB) / DVD (4.7 GB) / thumbdrive (single ISO) media
+               into CD (700 MB) / DVD (4.7 GB) / thumbdrive (-m thumb: single
+               ISO) / USB stick (-m image: single raw bootable disk image) media.
+               Multi-disc sets (bz570n = disc1of2 + disc2of2): point at the
+               directory with --input iso --span; parts are extracted from
+               every ISO and merged (first IMG wins, per-part CRCs checked).
 out/           RESTORCD.ISO (built)
 ```
 
@@ -106,13 +110,14 @@ sections; `sony/*.dps` are plain-text diskpart layout scripts).
 disc root).
 
 - Tool fixes found on this disc: `find_parts_dir` must pick the LARGEST
-  `.IMG` group (listdir order picked RCVPRT first); thumb output now also
-  emits a **raw USB disk image** (`<base>.usb.img`): MBR(svrpmbr) + p1 =
-  boot floppy with BPB re-patched for disk boot (media F8, 63/16,
-  hidden=part LBA, drive 0x80 — the FreeDOS bootstrap is EDD-aware, so all
-  reads are INT13 LBA: identical boot on IDE/SATA/USB) + p2 = FAT32 with
-  `IMG/` payload. Track-aligned partition starts (63, 3087) to keep the
-  FreeDOS kernel's partition sanity pass quiet.
+  `.IMG` group (listdir order picked RCVPRT first). Media modes are now
+  one-output-each: `-m thumb` writes only the single ISO; `-m image`
+  writes the **raw USB disk image** (`<base>.usb.img`): MBR(svrpmbr) +
+  p1 = boot floppy with BPB re-patched for disk boot (media F8, 63/16,
+  hidden=part LBA, drive 0x80 — the FreeDOS bootstrap is EDD-aware, so
+  all reads are INT13 LBA: identical boot on IDE/SATA/USB) + p2 = FAT32
+  with `IMG/` payload. Track-aligned partition starts (63, 3087) to keep
+  the FreeDOS kernel's partition sanity pass quiet.
 - Verified: USB image boots on SATA in QEMU, menu option 1 restores onto a
   second blank SATA disk (`1:2` chain automatic), target-only restart boots
   to the **Sony/XP OOBE screen**.
